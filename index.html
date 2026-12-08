@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hogs Book Club</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body data-view="home">
+<header>
+ <a class="club" href="#">Hogs Book Club</a>
+ <nav id="mainnav" hidden>
+  <a class="ix" href="#index">Index</a>
+  <a href="#messages" id="navm">Messages</a>
+  <a href="#members">Members</a>
+  <button class="l" id="addb" type="button">Add book</button>
+  <button class="l who" id="out" type="button">Sign out</button>
+ </nav>
+</header>
+
+<section class="gate" id="gate" hidden>
+ <h1>Sign in to the club</h1>
+ <h2>Comments, the book boards and messages are for members.</h2>
+ <button class="btn" id="g" type="button" style="width:100%">Continue with Google</button>
+ <form class="c" id="ef" autocomplete="on" style="margin-top:24px">
+  <div id="nwrap" hidden><label for="en">Your name</label><input type="text" id="en" maxlength="60" autocomplete="name"></div>
+  <label for="ee">Email</label><input type="email" id="ee" required autocomplete="email" style="font-size:16px;border:1px solid var(--line);border-bottom-color:var(--ink);padding:10px;background:var(--bg)">
+  <label for="ep">Password</label><input type="password" id="ep" required minlength="6" autocomplete="current-password" style="font-size:16px;border:1px solid var(--line);border-bottom-color:var(--ink);padding:10px;background:var(--bg)">
+  <button class="btn" type="submit" id="es">Sign in with email</button>
+  <p class="err" id="eerr" role="alert"></p>
+  <div class="alt"><button class="l" type="button" id="mode">New here? Create an account</button><button class="l" type="button" id="reset">Forgot password</button></div>
+ </form>
+</section>
+
+<section class="gate" id="namegate" hidden>
+ <h1>What should we call you?</h1>
+ <form class="c" id="nf2"><label for="n2">Name shown to other members</label><input type="text" id="n2" maxlength="60" required><button class="btn" type="submit">Join the club</button></form>
+</section>
+
+<div class="wrap" id="app" hidden>
+ <aside id="index"><p class="empty">Loading the reading list…</p></aside>
+ <main id="view"><p class="empty">Loading…</p></main>
+</div>
+
+<div id="ov" hidden>
+ <div class="top"><b>Add a book</b><button class="l" id="ovx" type="button">Close</button></div>
+ <form id="bf" class="c" autocomplete="off">
+  <label for="bt">Title</label><input type="text" id="bt" required maxlength="160">
+  <label for="ba">Author</label><input type="text" id="ba" required maxlength="120">
+  <div class="two">
+   <div><label for="bp">Published</label><input type="number" id="bp" min="0" max="2100" placeholder="e.g. 1972"></div>
+   <div><label for="by">Club reads it in</label><input type="number" id="by" min="1900" max="2100"></div>
+  </div>
+  <label for="bs">Status</label>
+  <select id="bs"><option value="next">Up next</option><option value="reading">Reading now</option><option value="done">Finished</option></select>
+  <label for="bb">A line or two about it</label><textarea id="bb" maxlength="1200"></textarea>
+  <button class="btn" type="submit" style="margin-top:16px">Add to the index</button>
+ </form>
+</div>
+<div id="toast" hidden role="status"></div>
+<noscript><p style="padding:20px">This site needs JavaScript.</p></noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

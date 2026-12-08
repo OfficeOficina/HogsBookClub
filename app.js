@@ -1,0 +1,290 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getAuth, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword,
+  createUserWithEmailAndPassword, sendPasswordResetEmail, signOut, updateProfile } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getFirestore, collection, doc, addDoc, setDoc, updateDoc, deleteDoc, getDoc, onSnapshot,
+  query, orderBy, limit, where } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import { firebaseConfig } from "./config.js";
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const COLORS = ["#f2b8c6", "#bfe3c9", "#f3e26a", "#a9cbe8", "#f1a766", "#d8d4cb", "#c9b8f0", "#9fd8d2"];
+const STAT = { reading: "Reading now", next: "Up next", done: "Finished" };
+const YEAR = new Date().getFullYear();
+
+if (!firebaseConfig || !firebaseConfig.apiKey || firebaseConfig.apiKey.startsWith("PASTE")) {
+  document.body.insertAdjacentHTML("beforeend", '<p class="gate empty">Almost there: paste your Firebase settings into <b>config.js</b> (see README.md).</p>');
+  throw new Error("Missing Firebase config");
+}
+const fb = initializeApp(firebaseConfig);
+const auth = getAuth(fb);
+const db = getFirestore(fb);
+
+let me = null, myName = "";
+let books = [], booksLoaded = false, members = [], convos = [];
+let cur = { type: "home" }, subs = [], tsub = null, openPair = null, openWith = null, globalSubs = [];
+let seen = {}; try { seen = JSON.parse(localStorage.getItem("bc-seen") || "{}"); } catch (e) {}
+const saveSeen = () => { try { localStorage.setItem("bc-seen", JSON.stringify(seen)); } catch (e) {} };
+
+function toast(t) { const el = $("#toast"); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => el.hidden = true, 3600); }
+function fail(e) { console.error(e); toast(e && e.code === "permission-denied" ? "You don’t have permission to do that." : "Couldn’t save — check your connection and try again."); }
+const hue = id => { let h = 0; for (const c of String(id)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return COLORS[h % COLORS.length]; };
+const fmt = t => {
+  if (!t) return ""; const d = new Date(t), n = new Date();
+  const tm = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === n.toDateString()) return tm;
+  const sameY = d.getFullYear() === n.getFullYear();
+  return d.toLocaleDateString([], { day: "numeric", month: "short", year: sameY ? undefined : "numeric" }) + (sameY ? ", " + tm : "");
+};
+const nm = id => { if (!id) return "Someone"; const m = members.find(x => x.id === id); return (m && m.name) || "Someone"; };
+const snapList = s => s.docs.map(d => ({ id: d.id, ...d.data() }));
+
+/* ---------- sign in ---------- */
+let creating = false, pendingCreate = false;
+function show(which) {
+  $("#gate").hidden = which !== "gate"; $("#namegate").hidden = which !== "name";
+  $("#app").hidden = which !== "app"; $("#mainnav").hidden = which !== "app";
+}
+const authErr = e => {
+  const c = e && e.code || "";
+  return c.includes("invalid-credential") || c.includes("wrong-password") || c.includes("user-not-found") ? "Email or password doesn’t match."
+    : c.includes("email-already-in-use") ? "That email already has an account — sign in instead."
+    : c.includes("weak-password") ? "Use at least 6 characters for the password."
+    : c.includes("popup") ? "The sign-in window was closed or blocked." : "Couldn’t sign in. Try again.";
+};
+$("#g").onclick = async () => { $("#eerr").textContent = ""; try { await signInWithPopup(auth, new GoogleAuthProvider()); } catch (e) { $("#eerr").textContent = authErr(e); } };
+$("#mode").onclick = () => {
+  creating = !creating; $("#nwrap").hidden = !creating;
+  $("#es").textContent = creating ? "Create account" : "Sign in with email";
+  $("#mode").textContent = creating ? "Already a member? Sign in" : "New here? Create an account";
+  $("#ep").autocomplete = creating ? "new-password" : "current-password";
+};
+$("#reset").onclick = async () => {
+  const em = $("#ee").value.trim(); if (!em) { $("#eerr").textContent = "Type your email above first."; return; }
+  try { await sendPasswordResetEmail(auth, em); $("#eerr").textContent = "Reset link sent — check your inbox."; } catch (e) { $("#eerr").textContent = authErr(e); }
+};
+$("#ef").onsubmit = async e => {
+  e.preventDefault(); $("#eerr").textContent = "";
+  const em = $("#ee").value.trim(), pw = $("#ep").value;
+  try {
+    if (creating) {
+      const name = $("#en").value.trim(); if (!name) { $("#eerr").textContent = "Add your name."; return; }
+      pendingCreate = true;
+      const cred = await createUserWithEmailAndPassword(auth, em, pw);
+      me = cred.user.uid;
+      await updateProfile(cred.user, { displayName: name });
+      await joinClub(cred.user.uid, name);
+      pendingCreate = false; startApp();
+    } else await signInWithEmailAndPassword(auth, em, pw);
+  } catch (err) { pendingCreate = false; $("#eerr").textContent = authErr(err); if (auth.currentUser && !me) show("gate"); }
+};
+$("#out").onclick = () => signOut(auth);
+$("#nf2").onsubmit = async e => {
+  e.preventDefault(); const name = $("#n2").value.trim(); if (!name) return;
+  try { await joinClub(me, name); startApp(); } catch (err) { fail(err); }
+};
+async function joinClub(uid, name) { await setDoc(doc(db, "members", uid), { name: name.slice(0, 60), joinedAt: Date.now() }); myName = name; }
+
+onAuthStateChanged(auth, async u => {
+  stop(); globalSubs.forEach(f => f()); globalSubs = [];
+  if (!u) { me = null; show("gate"); return; }
+  me = u.uid;
+  if (pendingCreate) return;
+  try {
+    const s = await getDoc(doc(db, "members", me));
+    if (s.exists()) { myName = s.data().name; startApp(); }
+    else if (u.displayName) { await joinClub(me, u.displayName); startApp(); }
+    else { $("#n2").value = ""; show("name"); }
+  } catch (e) { fail(e); show("gate"); }
+});
+
+/* ---------- index ---------- */
+function renderIndex() {
+  const el = $("#index"); if (!booksLoaded) return;
+  if (!books.length) { el.innerHTML = '<p class="empty">No books yet.</p><button class="btn" type="button" data-add>Add the first book</button>'; return; }
+  const num = {}; [...books].sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0)).forEach((b, i) => num[b.id] = i + 1);
+  const years = [...new Set(books.map(b => b.readIn || YEAR))].sort((a, b) => b - a);
+  el.innerHTML = years.map(y => {
+    const list = books.filter(b => (b.readIn || YEAR) === y).sort((a, b) => num[b.id] - num[a.id]);
+    return `<p class="yr">${esc(y)}</p><ol>${list.map(b => `<li><a href="#b-${esc(b.id)}" class="${cur.id === b.id ? "on" : ""}"><span class="n">${num[b.id]}</span><span>${esc(b.title)}${b.status === "reading" ? ' <span class="now">(now)</span>' : ""}</span></a></li>`).join("")}</ol>`;
+  }).join("");
+}
+
+/* ---------- routing ---------- */
+function stop() { subs.forEach(u => u()); subs = []; if (tsub) { tsub(); tsub = null; } cur.N = cur.C = cur.T = null; }
+function route() {
+  if (!me || $("#app").hidden) return;
+  const h = location.hash.slice(1); stop();
+  document.body.dataset.view = h === "index" ? "index" : h || "home";
+  $("#navm").classList.toggle("on", h === "messages");
+  if (h === "messages") return viewMessages();
+  if (h === "members") return viewMembers();
+  if (h.startsWith("b-")) return viewBook(h.slice(2));
+  viewHome();
+}
+function viewHome() {
+  cur = { type: "home" };
+  if (!booksLoaded) { $("#view").innerHTML = '<p class="empty">Loading…</p>'; return; }
+  if (!books.length) {
+    $("#view").innerHTML = `<div class="cover" style="background:${COLORS[2]}"><b>Start the reading list</b><span>Add a book, then everyone can comment and talk about it.</span></div><p style="margin-top:20px"><button class="btn" type="button" data-add>Add a book</button></p>`;
+    renderIndex(); return;
+  }
+  const pick = books.find(b => b.status === "reading") || [...books].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))[0];
+  viewBook(pick.id, true);
+}
+
+/* ---------- book ---------- */
+function viewBook(id, home) {
+  cur = { type: home ? "home" : "book", id }; renderIndex();
+  const b = books.find(x => x.id === id), v = $("#view");
+  if (!b) { v.innerHTML = booksLoaded ? '<p class="empty">That book isn’t in the index any more. <a href="#">Back</a></p>' : '<p class="empty">Loading…</p>'; return; }
+  v.innerHTML = `<div class="cover" id="cv"></div><div id="bh"></div>
+  <div class="cols">
+   <section aria-labelledby="hc"><h3 id="hc">Comments</h3><div id="notes"><p class="empty">Loading…</p></div>
+    <form class="c" id="nf"><label for="nt" style="margin:0">Write about this book</label><textarea id="nt" maxlength="4000" placeholder="What stayed with you?"></textarea><div><button class="btn" type="submit">Post comment</button></div></form></section>
+   <section aria-labelledby="hb"><h3 id="hb">Board</h3><div class="log" id="chat"><p class="empty">Loading…</p></div>
+    <form class="c row" id="cf"><input type="text" id="ct" maxlength="1000" placeholder="Say something to the group" aria-label="Message the board"><button class="btn" type="submit">Send</button></form></section>
+  </div>`;
+  renderBookHead();
+  let N = [], C = [];
+  subs.push(onSnapshot(query(collection(db, "books", id, "notes"), orderBy("at", "asc"), limit(500)), s => { N = snapList(s); renderNotes(N, id); }, fail));
+  subs.push(onSnapshot(query(collection(db, "books", id, "chat"), orderBy("at", "asc"), limit(400)), s => { C = snapList(s); renderLog($("#chat"), C); }, fail));
+  cur.N = () => renderNotes(N, id); cur.C = () => renderLog($("#chat"), C);
+  $("#nf").onsubmit = async e => {
+    e.preventDefault(); const ta = $("#nt"), text = ta.value.trim(); if (!text) return; ta.value = "";
+    try { await addDoc(collection(db, "books", id, "notes"), { by: me, text, at: Date.now() }); } catch (err) { ta.value = text; fail(err); }
+  };
+  $("#cf").onsubmit = async e => {
+    e.preventDefault(); const i = $("#ct"), text = i.value.trim(); if (!text) return; i.value = "";
+    try { await addDoc(collection(db, "books", id, "chat"), { by: me, text, at: Date.now() }); } catch (err) { i.value = text; fail(err); }
+  };
+}
+function renderBookHead() {
+  const b = books.find(x => x.id === cur.id); if (!b || !$("#bh")) return;
+  const num = [...books].sort((a, c) => (a.createdAt || 0) - (c.createdAt || 0)).findIndex(x => x.id === b.id) + 1;
+  const cv = $("#cv"); cv.style.background = /^#[0-9a-f]{6}$/i.test(b.color || "") ? b.color : hue(b.id);
+  cv.innerHTML = `<i>No. ${num}</i><b>${esc(b.title)}</b><span>${esc(b.author)}</span>`;
+  $("#bh").innerHTML = `<h1>${esc(b.title)}</h1><h2>${esc(b.author)}${b.published ? ", " + esc(b.published) : ""} — read in ${esc(b.readIn || YEAR)}</h2>
+  ${b.blurb ? `<p class="blurb">${esc(b.blurb)}</p>` : ""}
+  <p class="credit">Added by ${esc(nm(b.addedBy))}${b.createdAt ? " · " + esc(fmt(b.createdAt)) : ""}</p>
+  <div class="status" role="group" aria-label="Status">${Object.entries(STAT).map(([k, v]) => `<button class="l" type="button" data-st="${k}" aria-pressed="${b.status === k}">${v}</button>`).join("")}
+  ${b.addedBy === me ? '<button class="l" type="button" id="delb" style="margin-inline-start:auto;color:var(--mute)">Delete book</button>' : ""}</div>`;
+  $("#bh").querySelectorAll("[data-st]").forEach(x => x.onclick = async () => {
+    if (b.status === x.dataset.st) return;
+    try { await updateDoc(doc(db, "books", b.id), { status: x.dataset.st }); } catch (e) { fail(e); }
+  });
+  const d = $("#delb");
+  if (d) d.onclick = async () => {
+    if (d.dataset.arm) { try { await deleteDoc(doc(db, "books", b.id)); location.hash = ""; } catch (e) { fail(e); } }
+    else { d.dataset.arm = 1; d.textContent = "Click again to delete"; d.style.color = "#e6452e"; }
+  };
+}
+function renderNotes(N, id) {
+  const el = $("#notes"); if (!el) return;
+  if (!N.length) { el.innerHTML = '<p class="empty">No comments yet. Be the first.</p>'; return; }
+  el.innerHTML = N.map(n => `<article class="note"><p class="meta"><b>${esc(nm(n.by))}</b><span>${esc(fmt(n.at))}</span>${n.by === me ? `<button class="l" type="button" data-dn="${esc(n.id)}">Delete</button>` : ""}</p><p>${esc(n.text)}</p></article>`).join("");
+  el.querySelectorAll("[data-dn]").forEach(x => x.onclick = async () => { try { await deleteDoc(doc(db, "books", id, "notes", x.dataset.dn)); } catch (e) { fail(e); } });
+}
+function renderLog(el, list) {
+  if (!el) return; const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 60 || !el.dataset.r;
+  if (!list.length) { el.innerHTML = '<p class="empty">Nothing here yet.</p>'; return; }
+  let last = null;
+  el.innerHTML = list.map(m => { const head = m.by !== last; last = m.by;
+    return `<div class="msg${m.by === me ? " mine" : ""}">${head ? `<small><b>${esc(m.by === me ? "You" : nm(m.by))}</b> · ${esc(fmt(m.at))}</small><br>` : ""}${esc(m.text)}</div>`; }).join("");
+  if (atEnd) el.scrollTop = el.scrollHeight; el.dataset.r = 1;
+}
+
+/* ---------- members ---------- */
+function viewMembers() {
+  cur = { type: "members" }; renderIndex();
+  $("#view").innerHTML = '<h1 style="margin-top:0">Members</h1><h2>Everyone in the club.</h2><ol class="mem" id="ml"></ol>';
+  renderMembers();
+}
+function renderMembers() {
+  const el = $("#ml"); if (!el) return;
+  const list = [...members].sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
+  el.innerHTML = list.map((m, i) => `<li><span class="n">${i + 1}</span><span class="nm">${esc(m.name || "Someone")}${m.id === me ? " <small>(you)</small>" : ""}<br><small>Joined ${esc(fmt(m.joinedAt))}</small></span>${m.id !== me ? `<button class="l" type="button" data-dm="${esc(m.id)}">Message</button>` : ""}</li>`).join("");
+  el.querySelectorAll("[data-dm]").forEach(x => x.onclick = () => { openWith = x.dataset.dm; location.hash = "messages"; });
+}
+
+/* ---------- messages ---------- */
+const pairOf = o => [me, o].sort().join("_");
+const other = c => (c.people || []).find(p => p !== me) || me;
+const unread = c => c.lastBy && c.lastBy !== me && (c.lastAt || 0) > (seen[c.id] || 0);
+function navCount() { const n = convos.filter(unread).length; $("#navm").innerHTML = "Messages" + (n ? `<span class="dot" aria-label="${n} unread"></span>` : ""); }
+function viewMessages() {
+  cur = { type: "messages" }; renderIndex();
+  $("#view").innerHTML = `<h1 style="margin-top:0">Messages</h1><h2>Private between the two of you.</h2>
+  <div class="dm"><div><div class="cl" id="cl"></div>
+   <form class="c" id="nfm"><label for="ns">New message to</label><select id="ns"></select><div><button class="btn" type="submit">Start</button></div></form></div>
+   <div><div id="th"></div></div></div>`;
+  $("#nfm").onsubmit = e => { e.preventDefault(); const v = $("#ns").value; if (v) openConvo(v); };
+  renderConvos();
+  if (openWith) { const o = openWith; openWith = null; openConvo(o); }
+  else { const first = [...convos].sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0))[0];
+    if (first && window.innerWidth > 820) openConvo(other(first)); else renderThreadShell(); }
+}
+function renderConvos() {
+  const el = $("#cl"); if (!el) return;
+  const list = [...convos].sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0));
+  el.innerHTML = list.length ? list.map(c => `<a href="#messages" data-o="${esc(other(c))}" class="${c.id === openPair ? "on" : ""}">${esc(nm(other(c)))}${unread(c) ? '<span class="dot"></span>' : ""}<small>${c.lastBy === me ? "You: " : ""}${esc(c.last || "")} · ${esc(fmt(c.lastAt))}</small></a>`).join("") : '<p class="empty">No conversations yet.</p>';
+  el.querySelectorAll("[data-o]").forEach(a => a.onclick = e => { e.preventDefault(); openConvo(a.dataset.o); });
+  const s = $("#ns");
+  if (s && document.activeElement !== s) { const opts = members.filter(m => m.id !== me);
+    s.innerHTML = opts.length ? opts.map(m => `<option value="${esc(m.id)}">${esc(m.name || "Someone")}</option>`).join("") : '<option value="">No other members yet</option>'; }
+}
+function renderThreadShell(o) {
+  const th = $("#th"); if (!th) return;
+  if (!o) { th.innerHTML = '<p class="empty">Pick a conversation, or start a new one.</p>'; return; }
+  th.innerHTML = `<h3 id="tn"></h3><div class="log" id="tl"><p class="empty">Loading…</p></div>
+  <form class="c row" id="tf"><input type="text" id="tt" maxlength="2000" aria-label="Your message" placeholder="Write a message"><button class="btn" type="submit">Send</button></form>`;
+  $("#tn").textContent = nm(o);
+}
+function openConvo(o) {
+  if (tsub) { tsub(); tsub = null; }
+  const pair = pairOf(o); openPair = pair; renderThreadShell(o); renderConvos();
+  let M = [];
+  tsub = onSnapshot(query(collection(db, "convos", pair, "msgs"), orderBy("at", "asc"), limit(500)), s => {
+    M = snapList(s); renderLog($("#tl"), M); seen[pair] = Date.now(); saveSeen(); navCount(); renderConvos();
+  }, fail);
+  cur.T = () => { renderLog($("#tl"), M); const n = $("#tn"); if (n) n.textContent = nm(o); };
+  $("#tf").onsubmit = async e => {
+    e.preventDefault(); const i = $("#tt"), text = i.value.trim(); if (!text) return; i.value = ""; const at = Date.now();
+    try {
+      await addDoc(collection(db, "convos", pair, "msgs"), { by: me, to: o, text, at });
+      await setDoc(doc(db, "convos", pair), { people: [me, o].sort(), last: text.slice(0, 140), lastAt: at, lastBy: me });
+    } catch (err) { i.value = text; fail(err); }
+  };
+  if (window.innerWidth <= 820) $("#th").scrollIntoView({ block: "start" });
+}
+
+/* ---------- add book ---------- */
+const ov = $("#ov");
+function openAdd() { $("#by").value = YEAR; ov.hidden = false; $("#bt").focus(); }
+document.addEventListener("click", e => { if (e.target.closest("[data-add]")) openAdd(); });
+$("#addb").onclick = openAdd; $("#ovx").onclick = () => ov.hidden = true;
+document.addEventListener("keydown", e => { if (e.key === "Escape" && !ov.hidden) ov.hidden = true; });
+$("#bf").onsubmit = async e => {
+  e.preventDefault();
+  const title = $("#bt").value.trim(), author = $("#ba").value.trim(); if (!title || !author) return;
+  const pub = parseInt($("#bp").value, 10), ry = parseInt($("#by").value, 10);
+  try {
+    const ref = await addDoc(collection(db, "books"), { title, author, published: isNaN(pub) ? null : pub, readIn: isNaN(ry) ? YEAR : ry,
+      status: $("#bs").value, blurb: $("#bb").value.trim(), addedBy: me, createdAt: Date.now(), color: COLORS[Math.floor(Math.random() * COLORS.length)] });
+    $("#bf").reset(); ov.hidden = true; location.hash = "b-" + ref.id;
+  } catch (err) { fail(err); }
+};
+
+function refresh() { renderIndex(); renderBookHead(); cur.N && cur.N(); cur.C && cur.C(); cur.T && cur.T(); renderMembers(); renderConvos(); }
+
+/* ---------- start ---------- */
+function startApp() {
+  show("app");
+  globalSubs.push(onSnapshot(query(collection(db, "books"), orderBy("createdAt", "asc")), s => {
+    books = snapList(s); const first = !booksLoaded; booksLoaded = true; renderIndex();
+    if (first || (cur.type === "home" && !books.some(b => b.id === cur.id)) || (cur.type === "book" && !$("#bh"))) route(); else renderBookHead();
+  }, fail));
+  globalSubs.push(onSnapshot(collection(db, "members"), s => { members = snapList(s); refresh(); }, fail));
+  globalSubs.push(onSnapshot(query(collection(db, "convos"), where("people", "array-contains", me)), s => { convos = snapList(s); navCount(); renderConvos(); }, fail));
+  route();
+}
+window.addEventListener("hashchange", route);
