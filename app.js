@@ -140,7 +140,7 @@ function viewBook(id, home) {
   v.innerHTML = `<div class="cover" id="cv"></div><div id="bh"></div>
   <div class="cols">
    <section aria-labelledby="hc"><h3 id="hc">Comments</h3><div id="notes"><p class="empty">Loading…</p></div>
-    <form class="c" id="nf"><label for="nt" style="margin:0">Write about this book</label><textarea id="nt" maxlength="4000" placeholder="What stayed with you?"></textarea><div><button class="btn" type="submit">Post comment</button></div></form></section>
+    <form class="c" id="nf"><label for="nt" style="margin:0">Write about this book</label><textarea id="nt" maxlength="4000" placeholder="What's a hog think?"></textarea><div><button class="btn" type="submit">Post comment</button></div></form></section>
    <section aria-labelledby="hb"><h3 id="hb">Board</h3><div class="log" id="chat"><p class="empty">Loading…</p></div>
     <form class="c row" id="cf"><input type="text" id="ct" maxlength="1000" placeholder="Say something to the group" aria-label="Message the board"><button class="btn" type="submit">Send</button></form></section>
   </div>`;
