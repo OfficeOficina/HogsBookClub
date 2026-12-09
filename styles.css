@@ -101,3 +101,51 @@ label{display:block;font-size:14px;color:var(--mute);margin-top:12px}
 @media(max-width:600px){.prof{gap:16px}.av{width:72px;height:72px;font-size:26px}.facts{grid-template-columns:minmax(0,1fr);gap:0}.facts dd{margin-bottom:8px}}
 .av{overflow:hidden}
 .av img{width:100%;height:100%;object-fit:cover;display:block}
+footer{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:20px max(3vw,16px) 32px;border-top:1px solid var(--line);color:var(--mute)}
+footer[hidden]{display:none}
+
+/* ---------- chat room: a 90s chat window, tidied up ---------- */
+.here{display:inline-block;min-width:20px;padding:0 6px;border-radius:10px;background:#1f9d3a;color:#fff;font-size:12px;line-height:20px;text-align:center;font-weight:700;vertical-align:1px}
+.aol{--chrome:#e9e6dc;--edge:#b9b4a6;--navy:#0a246a;border:1px solid var(--edge);border-radius:8px;overflow:hidden;background:var(--chrome);color:#111;
+  font:14px/1.45 Verdana,Tahoma,"Segoe UI",sans-serif;box-shadow:0 1px 0 #fff inset,0 12px 32px rgba(0,0,0,.12);color-scheme:light}
+.aol-t{display:flex;align-items:center;gap:8px;padding:7px 10px;background:linear-gradient(90deg,#0a246a,#3a6ea5);color:#fff;font-weight:700;font-size:13px}
+.aol-logo{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#fff;color:#0a246a;font-size:11px}
+.aol-w{margin-inline-start:auto;display:flex;gap:4px}
+.aol-w i{font-style:normal;display:grid;place-items:center;width:18px;height:16px;background:var(--chrome);color:#111;border:1px solid #fff;border-right-color:#555;border-bottom-color:#555;font-size:11px;line-height:1}
+.aol-b{display:grid;grid-template-columns:minmax(0,1fr) 200px;gap:10px;padding:10px}
+.aol-log{height:min(56vh,460px);overflow-y:auto;background:#fff;border:1px solid var(--edge);border-top-color:#8a8576;border-left-color:#8a8576;padding:8px 10px}
+.aol-log p{margin:0 0 3px;overflow-wrap:anywhere}
+.aol-log .sn{font-weight:700;color:#1a3cc8;text-decoration:none;margin-inline-end:2px}
+.aol-log .sn.me{color:#9b1c1c}
+.aol-log .sn.host{color:#1a3cc8}
+.aol-log .sys{color:#444}
+.aol-log .sys a{color:#444;text-decoration:none}
+.aol-log a:hover{text-decoration:underline}
+.aol-ppl{display:flex;flex-direction:column;min-height:0}
+.aol-n{margin:0 0 6px;font-style:italic;font-weight:700;font-family:Georgia,"Times New Roman",serif;font-size:16px}
+.aol-n b{font-style:normal;font-family:Verdana,Tahoma,sans-serif;font-size:14px;margin-inline-end:4px}
+.aol-ppl ul{list-style:none;margin:0;padding:4px 6px;background:#fff;border:1px solid var(--edge);border-top-color:#8a8576;border-left-color:#8a8576;flex:1;overflow-y:auto;min-height:120px}
+.aol-ppl li{padding:2px 0;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.aol-ppl li a{color:#111;text-decoration:none}.aol-ppl li a:hover{text-decoration:underline}
+.aol-ppl small{color:#777}
+.aol-hint{margin:6px 0 0;font-size:11px;color:#666;text-align:center}
+.aol-f{padding:0 10px 10px}
+.aol-tools{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:6px}
+.aol .tk{width:30px;height:28px;display:grid;place-items:center;background:var(--chrome);color:#111;border:1px solid #fff;border-right-color:#6d685b;border-bottom-color:#6d685b;font:13px Verdana,sans-serif;cursor:pointer;padding:0}
+.aol .tk[aria-pressed=true]{border-color:#6d685b #fff #fff #6d685b;background:#d8d4c7}
+.aol .snd{margin-inline-start:auto}
+.inks{display:flex;gap:4px;margin-inline-start:6px}
+.ink{width:22px;height:22px;border:2px solid #fff;outline:1px solid var(--edge);padding:0;cursor:pointer;border-radius:3px}
+.ink[aria-pressed=true]{outline:2px solid #0a246a}
+.aol-in{display:flex;gap:6px}
+.aol-in input{flex:1;font:16px Verdana,Tahoma,sans-serif;background:#fff;color:#111;border:1px solid #8a8576;border-right-color:#fff;border-bottom-color:#fff;outline-offset:0;padding:9px 10px;border-radius:0}
+.aol-send{min-height:44px;padding:0 18px;font:700 14px Verdana,sans-serif;color:#0a246a;background:linear-gradient(#fdfcf8,#dcd7c8);border:1px solid #6d685b;border-radius:4px;cursor:pointer;font-style:italic}
+.aol-send:active{background:#d8d4c7}
+@media(max-width:700px){
+ .aol-b{grid-template-columns:minmax(0,1fr)}
+ .aol-ppl{order:-1}
+ .aol-ppl ul{display:flex;flex-wrap:wrap;gap:2px 12px;min-height:0;max-height:80px}
+ .aol-hint{display:none}
+ .aol-log{height:52vh}
+ .inks{margin-inline-start:0}
+}

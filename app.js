@@ -65,7 +65,7 @@ function squarePhoto(file, size = 320) {
 let creating = false, pendingCreate = false;
 function show(which) {
   $("#gate").hidden = which !== "gate"; $("#namegate").hidden = which !== "name";
-  $("#app").hidden = which !== "app"; $("#mainnav").hidden = which !== "app";
+  $("#app").hidden = which !== "app"; $("#mainnav").hidden = which !== "app"; $("#foot").hidden = which !== "app";
 }
 const authErr = e => {
   const c = e && e.code || "";
@@ -133,14 +133,15 @@ function renderIndex() {
 }
 
 /* ---------- routing ---------- */
-function stop() { subs.forEach(u => u()); subs = []; if (tsub) { tsub(); tsub = null; } cur.N = cur.C = cur.T = cur.P = null; }
+function stop() { if (cur.cleanup) { try { cur.cleanup(); } catch (e) {} cur.cleanup = null; } subs.forEach(u => u()); subs = []; if (tsub) { tsub(); tsub = null; } cur.N = cur.C = cur.T = cur.P = null; }
 function route() {
   if (!me || $("#app").hidden) return;
   const h = location.hash.slice(1); stop();
   document.body.dataset.view = h === "index" ? "index" : h || "home";
-  $("#navm").classList.toggle("on", h === "messages");
+  $("#navm").classList.toggle("on", h === "messages"); $("#navc").classList.toggle("on", h === "chat");
   if (h === "messages") return viewMessages();
   if (h === "members") return viewMembers();
+  if (h === "chat") return viewChat();
   if (h.startsWith("p-")) return viewProfile(h.slice(2));
   if (h.startsWith("b-")) return viewBook(h.slice(2));
   viewHome();
@@ -231,7 +232,7 @@ function renderMembers() {
 }
 
 /* ---------- profiles ---------- */
-const FIELDS = [["reading", "Currently reading", 120], ["favBook", "Favourite book", 120], ["favAuthor", "Favourite author", 120], ["where", "Based in", 80]];
+const FIELDS = [["handle", "Chat room screen name", 24], ["reading", "Currently reading", 120], ["favBook", "Favourite book", 120], ["favAuthor", "Favourite author", 120], ["where", "Based in", 80]];
 function viewProfile(uid) {
   cur = { type: "profile", uid, editing: false }; renderIndex();
   $("#view").innerHTML = '<div id="pv"><p class="empty">Loading…</p></div>';
@@ -292,6 +293,120 @@ function editProfile(m) {
     try { await updateDoc(doc(db, "members", me), data); myName = name; cur.editing = false; renderProfile(); toast("Profile saved."); }
     catch (err) { fail(err); }
   };
+}
+
+/* ---------- chat room ---------- */
+const INK = ["#000000", "#1a3cc8", "#c0141c", "#0a7a2a", "#7a1fa2", "#8a4b08", "#0b7c86", "#d0187a"];
+const HERE_MS = 120000;
+let presence = [];
+let chatStyle = { b: false, i: false, u: false, c: "#000000" };
+try { Object.assign(chatStyle, JSON.parse(localStorage.getItem("bc-chatstyle") || "{}")); } catch (e) {}
+let chatSound = false; try { chatSound = localStorage.getItem("bc-chatsound") === "1"; } catch (e) {}
+const sn = id => { const m = members.find(x => x.id === id); return (m && (m.handle || m.name)) || "Someone"; };
+const hereNow = () => presence.filter(p => (p.at || 0) > Date.now() - HERE_MS);
+function navChat() { const n = hereNow().length; const a = $("#navc"); if (a) a.innerHTML = "Chat room" + (n ? ` <span class="here">${n}</span>` : ""); }
+let actx = null;
+function ding(up) {
+  if (!chatSound) return;
+  try {
+    actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = actx.createOscillator(), g = actx.createGain(), t = actx.currentTime;
+    o.type = "triangle"; o.frequency.setValueAtTime(up ? 660 : 880, t); o.frequency.setValueAtTime(up ? 990 : 660, t + 0.09);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.15, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+    o.connect(g).connect(actx.destination); o.start(t); o.stop(t + 0.32);
+  } catch (e) {}
+}
+function viewChat() {
+  cur = { type: "chat" }; renderIndex();
+  $("#view").innerHTML = `<div class="aol">
+   <div class="aol-t"><span class="aol-logo" aria-hidden="true">▲</span><span>Hogs Online — [The Reading Room]</span><span class="aol-w" aria-hidden="true"><i>_</i><i>□</i><i>×</i></span></div>
+   <div class="aol-b">
+    <div class="aol-log" id="rl" role="log" aria-live="polite"><p class="sys">Connecting…</p></div>
+    <div class="aol-ppl"><p class="aol-n"><b id="pc">0</b> people here</p><ul id="pl"></ul><p class="aol-hint">Click a name for their profile</p></div>
+   </div>
+   <form class="aol-f" id="rf" autocomplete="off">
+    <div class="aol-tools" role="toolbar" aria-label="Text style">
+     <button type="button" class="tk" data-k="b" aria-label="Bold"><b>B</b></button>
+     <button type="button" class="tk" data-k="i" aria-label="Italic"><i>I</i></button>
+     <button type="button" class="tk" data-k="u" aria-label="Underline"><u>U</u></button>
+     <span class="inks">${INK.map(c => `<button type="button" class="ink" data-c="${c}" style="background:${c}" aria-label="Text colour ${c}"></button>`).join("")}</span>
+     <button type="button" class="tk snd" id="snd" aria-label="Sounds">♪</button>
+    </div>
+    <div class="aol-in"><input type="text" id="rt" maxlength="500" placeholder="Say something to the room" aria-label="Chat message"><button class="aol-send" type="submit">Send</button></div>
+   </form>
+  </div>`;
+  const tools = () => {
+    $("#rf").querySelectorAll(".tk[data-k]").forEach(b => b.setAttribute("aria-pressed", !!chatStyle[b.dataset.k]));
+    $("#rf").querySelectorAll(".ink").forEach(b => b.setAttribute("aria-pressed", b.dataset.c === chatStyle.c));
+    $("#snd").setAttribute("aria-pressed", chatSound);
+    const i = $("#rt"); i.style.fontWeight = chatStyle.b ? 700 : 400; i.style.fontStyle = chatStyle.i ? "italic" : "normal"; i.style.textDecoration = chatStyle.u ? "underline" : "none"; i.style.color = chatStyle.c;
+    try { localStorage.setItem("bc-chatstyle", JSON.stringify(chatStyle)); localStorage.setItem("bc-chatsound", chatSound ? "1" : "0"); } catch (e) {}
+  };
+  $("#rf").querySelectorAll(".tk[data-k]").forEach(b => b.onclick = () => { chatStyle[b.dataset.k] = !chatStyle[b.dataset.k]; tools(); $("#rt").focus(); });
+  $("#rf").querySelectorAll(".ink").forEach(b => b.onclick = () => { chatStyle.c = b.dataset.c; tools(); $("#rt").focus(); });
+  $("#snd").onclick = () => { chatSound = !chatSound; tools(); ding(true); };
+  tools();
+
+  let R = [], firstLoad = true, was = 0, alive = true;
+  subs.push(onSnapshot(query(collection(db, "room"), orderBy("at", "desc"), limit(150)), s => {
+    const fresh = !firstLoad && s.docChanges().some(c => c.type === "added" && c.doc.data().by !== me);
+    R = snapList(s).reverse(); renderRoom(R);
+    if (firstLoad && !s.metadata.fromCache) { firstLoad = false; announce(R); }
+    if (fresh) ding(R.length && R[R.length - 1].type === "enter");
+  }, fail));
+  cur.C = () => renderRoom(R);
+  cur.P = renderPeople;
+  renderPeople();
+
+  // presence: say hello, keep a heartbeat, say goodbye
+  const pref = doc(db, "presence", me);
+  const ready = (async () => {
+    try { const prev = await getDoc(pref); was = prev.exists() ? prev.data().at || 0 : 0; await setDoc(pref, { at: Date.now() }); }
+    catch (e) { fail(e); }
+  })();
+  // post "has entered" unless we're already in (e.g. bounced away and back within a couple of minutes)
+  async function announce(list) {
+    await ready; if (!alive) return;
+    const last = [...list].reverse().find(m => m.by === me && m.type !== "msg");
+    if (!last || last.type === "leave" || Date.now() - was > HERE_MS)
+      addDoc(collection(db, "room"), { by: me, type: "enter", at: Date.now() }).catch(() => {});
+  }
+  const beat = setInterval(() => { setDoc(pref, { at: Date.now() }).catch(() => {}); }, 45000);
+  const tick = setInterval(renderPeople, 20000);
+  const bye = () => { deleteDoc(pref).catch(() => {}); };
+  window.addEventListener("pagehide", bye);
+  cur.cleanup = () => {
+    alive = false; clearInterval(beat); clearInterval(tick); window.removeEventListener("pagehide", bye);
+    deleteDoc(pref).then(() => addDoc(collection(db, "room"), { by: me, type: "leave", at: Date.now() })).catch(() => {});
+  };
+
+  $("#rf").onsubmit = async e => {
+    e.preventDefault(); const i = $("#rt"), text = i.value.trim(); if (!text) return; i.value = "";
+    try { await addDoc(collection(db, "room"), { by: me, type: "msg", text, at: Date.now(), b: !!chatStyle.b, i: !!chatStyle.i, u: !!chatStyle.u, c: chatStyle.c }); }
+    catch (err) { i.value = text; fail(err); }
+    i.focus();
+  };
+  $("#rt").focus({ preventScroll: true });
+}
+function renderRoom(R) {
+  const el = $("#rl"); if (!el) return;
+  const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 60 || !el.dataset.r;
+  el.innerHTML = R.length ? R.map(m => {
+    const t = esc(new Date(m.at || 0).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+    if (m.type === "enter" || m.type === "leave")
+      return `<p class="sys" title="${t}"><b class="sn host">OnlineHost:</b> <a href="#p-${esc(m.by)}">${esc(sn(m.by))}</a> has ${m.type === "enter" ? "entered" : "left"} the room.</p>`;
+    const col = INK.includes(m.c) ? m.c : "#000000";
+    const st = `color:${col};${m.b ? "font-weight:700;" : ""}${m.i ? "font-style:italic;" : ""}${m.u ? "text-decoration:underline;" : ""}`;
+    return `<p title="${t}"><a class="sn${m.by === me ? " me" : ""}" href="#p-${esc(m.by)}">${esc(sn(m.by))}:</a> <span class="tx" style="${st}">${esc(m.text)}</span></p>`;
+  }).join("") : '<p class="sys"><b class="sn host">OnlineHost:</b> Welcome to The Reading Room. It’s quiet in here — say hi.</p>';
+  if (atEnd) el.scrollTop = el.scrollHeight; el.dataset.r = 1;
+}
+function renderPeople() {
+  navChat();
+  const ul = $("#pl"); if (!ul) return;
+  const list = hereNow().map(p => p.id).sort((a, b) => sn(a).localeCompare(sn(b)));
+  $("#pc").textContent = list.length;
+  ul.innerHTML = list.map(id => `<li><a href="#p-${esc(id)}">${esc(sn(id))}</a>${id === me ? " <small>(you)</small>" : ""}</li>`).join("");
 }
 
 /* ---------- messages ---------- */
@@ -369,9 +484,10 @@ function startApp() {
   show("app");
   globalSubs.push(onSnapshot(query(collection(db, "books"), orderBy("createdAt", "asc")), s => {
     books = snapList(s); const first = !booksLoaded; booksLoaded = true; renderIndex();
-    if (first || (cur.type === "home" && !books.some(b => b.id === cur.id)) || (cur.type === "book" && !$("#bh"))) route(); else { renderBookHead(); cur.P && cur.P(); }
+    if ((first && (cur.type === "home" || cur.type === "book")) || (cur.type === "home" && !books.some(b => b.id === cur.id)) || (cur.type === "book" && !$("#bh"))) route(); else { renderBookHead(); cur.P && cur.P(); }
   }, fail));
   globalSubs.push(onSnapshot(collection(db, "members"), s => { members = snapList(s); refresh(); }, fail));
+  globalSubs.push(onSnapshot(collection(db, "presence"), s => { presence = snapList(s); renderPeople(); }, () => {}));
   globalSubs.push(onSnapshot(query(collection(db, "convos"), where("people", "array-contains", me)), s => { convos = snapList(s); navCount(); renderConvos(); }, fail));
   route();
 }
