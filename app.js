@@ -37,6 +37,29 @@ const fmt = t => {
 };
 const nm = id => { if (!id) return "Someone"; const m = members.find(x => x.id === id); return (m && m.name) || "Someone"; };
 const snapList = s => s.docs.map(d => ({ id: d.id, ...d.data() }));
+const who = id => `<a href="#p-${esc(id)}">${esc(nm(id))}</a>`;
+const initials = n => String(n || "?").trim().split(/\s+/).map(w => w[0] || "").slice(0, 2).join("").toUpperCase() || "?";
+const mcol = m => (m && /^#[0-9a-f]{6}$/i.test(m.color || "")) ? m.color : hue(m ? m.id : "x");
+const okPhoto = u => typeof u === "string" && u.length < 200000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(u);
+const avatar = (m, small) => okPhoto(m && m.photo)
+  ? `<span class="av${small ? " s" : ""}" aria-hidden="true"><img src="${m.photo}" alt=""></span>`
+  : `<span class="av${small ? " s" : ""}" style="background:${mcol(m)}" aria-hidden="true">${esc(initials(m && m.name))}</span>`;
+function squarePhoto(file, size = 320) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const c = document.createElement("canvas"); c.width = c.height = size;
+      const s = Math.min(img.naturalWidth, img.naturalHeight);
+      c.getContext("2d").drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, size, size);
+      URL.revokeObjectURL(url);
+      let q = 0.85, out = c.toDataURL("image/jpeg", q);
+      while (out.length > 180000 && q > 0.4) { q -= 0.1; out = c.toDataURL("image/jpeg", q); }
+      res(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error("bad image")); };
+    img.src = url;
+  });
+}
 
 /* ---------- sign in ---------- */
 let creating = false, pendingCreate = false;
@@ -110,7 +133,7 @@ function renderIndex() {
 }
 
 /* ---------- routing ---------- */
-function stop() { subs.forEach(u => u()); subs = []; if (tsub) { tsub(); tsub = null; } cur.N = cur.C = cur.T = null; }
+function stop() { subs.forEach(u => u()); subs = []; if (tsub) { tsub(); tsub = null; } cur.N = cur.C = cur.T = cur.P = null; }
 function route() {
   if (!me || $("#app").hidden) return;
   const h = location.hash.slice(1); stop();
@@ -118,6 +141,7 @@ function route() {
   $("#navm").classList.toggle("on", h === "messages");
   if (h === "messages") return viewMessages();
   if (h === "members") return viewMembers();
+  if (h.startsWith("p-")) return viewProfile(h.slice(2));
   if (h.startsWith("b-")) return viewBook(h.slice(2));
   viewHome();
 }
@@ -165,7 +189,7 @@ function renderBookHead() {
   cv.innerHTML = `<i>No. ${num}</i><b>${esc(b.title)}</b><span>${esc(b.author)}</span>`;
   $("#bh").innerHTML = `<h1>${esc(b.title)}</h1><h2>${esc(b.author)}${b.published ? ", " + esc(b.published) : ""} — read in ${esc(b.readIn || YEAR)}</h2>
   ${b.blurb ? `<p class="blurb">${esc(b.blurb)}</p>` : ""}
-  <p class="credit">Added by ${esc(nm(b.addedBy))}${b.createdAt ? " · " + esc(fmt(b.createdAt)) : ""}</p>
+  <p class="credit">Added by ${who(b.addedBy)}${b.createdAt ? " · " + esc(fmt(b.createdAt)) : ""}</p>
   <div class="status" role="group" aria-label="Status">${Object.entries(STAT).map(([k, v]) => `<button class="l" type="button" data-st="${k}" aria-pressed="${b.status === k}">${v}</button>`).join("")}
   ${b.addedBy === me ? '<button class="l" type="button" id="delb" style="margin-inline-start:auto;color:var(--mute)">Delete book</button>' : ""}</div>`;
   $("#bh").querySelectorAll("[data-st]").forEach(x => x.onclick = async () => {
@@ -181,7 +205,7 @@ function renderBookHead() {
 function renderNotes(N, id) {
   const el = $("#notes"); if (!el) return;
   if (!N.length) { el.innerHTML = '<p class="empty">No comments yet. Be the first.</p>'; return; }
-  el.innerHTML = N.map(n => `<article class="note"><p class="meta"><b>${esc(nm(n.by))}</b><span>${esc(fmt(n.at))}</span>${n.by === me ? `<button class="l" type="button" data-dn="${esc(n.id)}">Delete</button>` : ""}</p><p>${esc(n.text)}</p></article>`).join("");
+  el.innerHTML = N.map(n => `<article class="note"><p class="meta"><b>${who(n.by)}</b><span>${esc(fmt(n.at))}</span>${n.by === me ? `<button class="l" type="button" data-dn="${esc(n.id)}">Delete</button>` : ""}</p><p>${esc(n.text)}</p></article>`).join("");
   el.querySelectorAll("[data-dn]").forEach(x => x.onclick = async () => { try { await deleteDoc(doc(db, "books", id, "notes", x.dataset.dn)); } catch (e) { fail(e); } });
 }
 function renderLog(el, list) {
@@ -189,21 +213,85 @@ function renderLog(el, list) {
   if (!list.length) { el.innerHTML = '<p class="empty">Nothing here yet.</p>'; return; }
   let last = null;
   el.innerHTML = list.map(m => { const head = m.by !== last; last = m.by;
-    return `<div class="msg${m.by === me ? " mine" : ""}">${head ? `<small><b>${esc(m.by === me ? "You" : nm(m.by))}</b> · ${esc(fmt(m.at))}</small><br>` : ""}${esc(m.text)}</div>`; }).join("");
+    return `<div class="msg${m.by === me ? " mine" : ""}">${head ? `<small><b>${m.by === me ? "You" : who(m.by)}</b> · ${esc(fmt(m.at))}</small><br>` : ""}${esc(m.text)}</div>`; }).join("");
   if (atEnd) el.scrollTop = el.scrollHeight; el.dataset.r = 1;
 }
 
 /* ---------- members ---------- */
 function viewMembers() {
   cur = { type: "members" }; renderIndex();
-  $("#view").innerHTML = '<h1 style="margin-top:0">Members</h1><h2>Everyone in the club.</h2><ol class="mem" id="ml"></ol>';
+  $("#view").innerHTML = '<h1 style="margin-top:0">Members</h1><h2>The Hogs. Click a name to see their profile.</h2><ol class="mem" id="ml"></ol>';
   renderMembers();
 }
 function renderMembers() {
   const el = $("#ml"); if (!el) return;
   const list = [...members].sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
-  el.innerHTML = list.map((m, i) => `<li><span class="n">${i + 1}</span><span class="nm">${esc(m.name || "Someone")}${m.id === me ? " <small>(you)</small>" : ""}<br><small>Joined ${esc(fmt(m.joinedAt))}</small></span>${m.id !== me ? `<button class="l" type="button" data-dm="${esc(m.id)}">Message</button>` : ""}</li>`).join("");
+  el.innerHTML = list.map((m, i) => `<li><span class="n">${i + 1}</span><a href="#p-${esc(m.id)}" tabindex="-1" aria-hidden="true">${avatar(m, true)}</a><span class="nm"><a href="#p-${esc(m.id)}"><b>${esc(m.name || "Someone")}</b></a>${m.id === me ? " <small>(you)</small>" : ""}<br><small>${m.reading ? "Reading " + esc(m.reading) : "Joined " + esc(fmt(m.joinedAt))}</small></span>${m.id !== me ? `<button class="l" type="button" data-dm="${esc(m.id)}">Message</button>` : ""}</li>`).join("");
   el.querySelectorAll("[data-dm]").forEach(x => x.onclick = () => { openWith = x.dataset.dm; location.hash = "messages"; });
+}
+
+/* ---------- profiles ---------- */
+const FIELDS = [["reading", "Currently reading", 120], ["favBook", "Favourite book", 120], ["favAuthor", "Favourite author", 120], ["where", "Based in", 80]];
+function viewProfile(uid) {
+  cur = { type: "profile", uid, editing: false }; renderIndex();
+  $("#view").innerHTML = '<div id="pv"><p class="empty">Loading…</p></div>';
+  cur.P = () => { if (!cur.editing) renderProfile(); };
+  renderProfile();
+}
+function renderProfile() {
+  const el = $("#pv"); if (!el) return;
+  const m = members.find(x => x.id === cur.uid);
+  if (!m) { el.innerHTML = members.length ? '<p class="empty">This member isn’t in the club. <a href="#members">All members</a></p>' : '<p class="empty">Loading…</p>'; return; }
+  const mine = m.id === me;
+  const added = books.filter(b => b.addedBy === m.id).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+  const facts = FIELDS.filter(([k]) => m[k]).map(([k, label]) => `<dt>${label}</dt><dd>${esc(m[k])}</dd>`).join("");
+  el.innerHTML = `<p style="margin:0 0 18px"><a href="#members">← All members</a></p>
+  <div class="prof">${avatar(m)}
+   <div><h1 style="margin:0 0 4px">${esc(m.name || "Someone")}</h1><h2 style="margin:0">Member since ${esc(new Date(m.joinedAt || Date.now()).toLocaleDateString([], { month: "long", year: "numeric" }))}</h2></div></div>
+  ${m.bio ? `<p class="blurb bio">${esc(m.bio)}</p>` : `<p class="empty">${mine ? "You haven’t written anything about yourself yet." : "No bio yet."}</p>`}
+  ${facts ? `<dl class="facts">${facts}</dl>` : ""}
+  <div class="status">${mine ? '<button class="btn" type="button" id="pe">Edit profile</button>' : `<button class="btn" type="button" id="pm">Message ${esc(m.name || "")}</button>`}</div>
+  <h3 style="margin-top:36px">Books they’ve added</h3>
+  ${added.length ? `<ol class="mem">${added.map(b => `<li><span class="nm"><a href="#b-${esc(b.id)}">${esc(b.title)}</a> <small>${esc(b.author)}</small></span></li>`).join("")}</ol>` : '<p class="empty">None yet.</p>'}`;
+  const pm = $("#pm"); if (pm) pm.onclick = () => { openWith = m.id; location.hash = "messages"; };
+  const pe = $("#pe"); if (pe) pe.onclick = () => editProfile(m);
+}
+function editProfile(m) {
+  cur.editing = true;
+  const col = mcol(m);
+  $("#pv").innerHTML = `<p style="margin:0 0 18px"><a href="#members">← All members</a></p><h1 style="margin-top:0">Edit your profile</h1>
+  <form class="c" id="pf" style="max-width:560px">
+   <label for="pfn">Name</label><input type="text" id="pfn" maxlength="60" required>
+   <label for="pfb">About you</label><textarea id="pfb" maxlength="600" placeholder="A few lines for the other Hogs"></textarea>
+   ${FIELDS.map(([k, label, max]) => `<label for="pf-${k}">${label}</label><input type="text" id="pf-${k}" maxlength="${max}">`).join("")}
+   <label>Profile photo</label>
+   <div class="prof" style="margin:6px 0 0"><span id="pfav"></span>
+    <div class="status" style="margin:0"><label class="btn ghost" for="pfp" style="display:inline-flex;align-items:center;margin:0;color:var(--ink);cursor:pointer">Choose photo</label><input type="file" id="pfp" accept="image/*" style="position:absolute;opacity:0;width:1px;height:1px">
+    <button class="l" type="button" id="pfr">Remove photo</button></div></div>
+   <label>Badge colour (shown when there’s no photo)</label>
+   <div class="sw" role="radiogroup" aria-label="Badge colour">${COLORS.map((c, i) => `<label><input type="radio" name="pfc" value="${c}" ${c === col ? "checked" : ""} aria-label="Colour ${i + 1}"><span style="background:${c}"></span></label>`).join("")}</div>
+   <div class="status" style="margin-top:20px"><button class="btn" type="submit">Save profile</button><button class="l" type="button" id="pfx">Cancel</button></div>
+  </form>`;
+  $("#pfn").value = m.name || ""; $("#pfb").value = m.bio || "";
+  let photo = okPhoto(m.photo) ? m.photo : "";
+  const showAv = () => { $("#pfav").innerHTML = avatar({ ...m, photo, name: $("#pfn").value || m.name }); $("#pfr").hidden = !photo; };
+  showAv();
+  $("#pfp").onchange = async () => {
+    const f = $("#pfp").files[0]; if (!f) return;
+    try { photo = await squarePhoto(f); showAv(); } catch (e) { toast("That file couldn’t be read as a photo. Try a JPEG or PNG."); }
+    $("#pfp").value = "";
+  };
+  $("#pfr").onclick = () => { photo = ""; showAv(); };
+  FIELDS.forEach(([k]) => $("#pf-" + k).value = m[k] || "");
+  $("#pfx").onclick = () => { cur.editing = false; renderProfile(); };
+  $("#pf").onsubmit = async e => {
+    e.preventDefault();
+    const name = $("#pfn").value.trim(); if (!name) return;
+    const data = { name, bio: $("#pfb").value.trim(), photo, color: (document.querySelector('input[name="pfc"]:checked') || {}).value || col };
+    FIELDS.forEach(([k]) => data[k] = $("#pf-" + k).value.trim());
+    try { await updateDoc(doc(db, "members", me), data); myName = name; cur.editing = false; renderProfile(); toast("Profile saved."); }
+    catch (err) { fail(err); }
+  };
 }
 
 /* ---------- messages ---------- */
@@ -274,14 +362,14 @@ $("#bf").onsubmit = async e => {
   } catch (err) { fail(err); }
 };
 
-function refresh() { renderIndex(); renderBookHead(); cur.N && cur.N(); cur.C && cur.C(); cur.T && cur.T(); renderMembers(); renderConvos(); }
+function refresh() { renderIndex(); renderBookHead(); cur.N && cur.N(); cur.C && cur.C(); cur.T && cur.T(); cur.P && cur.P(); renderMembers(); renderConvos(); }
 
 /* ---------- start ---------- */
 function startApp() {
   show("app");
   globalSubs.push(onSnapshot(query(collection(db, "books"), orderBy("createdAt", "asc")), s => {
     books = snapList(s); const first = !booksLoaded; booksLoaded = true; renderIndex();
-    if (first || (cur.type === "home" && !books.some(b => b.id === cur.id)) || (cur.type === "book" && !$("#bh"))) route(); else renderBookHead();
+    if (first || (cur.type === "home" && !books.some(b => b.id === cur.id)) || (cur.type === "book" && !$("#bh"))) route(); else { renderBookHead(); cur.P && cur.P(); }
   }, fail));
   globalSubs.push(onSnapshot(collection(db, "members"), s => { members = snapList(s); refresh(); }, fail));
   globalSubs.push(onSnapshot(query(collection(db, "convos"), where("people", "array-contains", me)), s => { convos = snapList(s); navCount(); renderConvos(); }, fail));
