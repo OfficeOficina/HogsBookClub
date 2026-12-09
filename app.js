@@ -318,21 +318,19 @@ function ding(up) {
 }
 function viewChat() {
   cur = { type: "chat" }; renderIndex();
-  $("#view").innerHTML = `<div class="aol">
-   <div class="aol-t"><span class="aol-logo" aria-hidden="true">▲</span><span>Hogs Online — [The Reading Room]</span><span class="aol-w" aria-hidden="true"><i>_</i><i>□</i><i>×</i></span></div>
-   <div class="aol-b">
-    <div class="aol-log" id="rl" role="log" aria-live="polite"><p class="sys">Connecting…</p></div>
-    <div class="aol-ppl"><p class="aol-n"><b id="pc">0</b> people here</p><ul id="pl"></ul><p class="aol-hint">Click a name for their profile</p></div>
-   </div>
-   <form class="aol-f" id="rf" autocomplete="off">
-    <div class="aol-tools" role="toolbar" aria-label="Text style">
+  $("#view").innerHTML = `<h1 style="margin-top:0">Chat room</h1><h2>Live, for whichever Hogs are around.</h2>
+  <div class="room">
+   <div class="room-here"><p class="room-lbl"><span class="live" aria-hidden="true"></span><span id="pc">0</span> in the room</p><ul class="who" id="pl"></ul></div>
+   <div class="room-log" id="rl" role="log" aria-live="polite"><p class="empty">Connecting…</p></div>
+   <form class="room-f" id="rf" autocomplete="off">
+    <div class="room-tools" role="toolbar" aria-label="Text style">
      <button type="button" class="tk" data-k="b" aria-label="Bold"><b>B</b></button>
      <button type="button" class="tk" data-k="i" aria-label="Italic"><i>I</i></button>
      <button type="button" class="tk" data-k="u" aria-label="Underline"><u>U</u></button>
      <span class="inks">${INK.map(c => `<button type="button" class="ink" data-c="${c}" style="background:${c}" aria-label="Text colour ${c}"></button>`).join("")}</span>
-     <button type="button" class="tk snd" id="snd" aria-label="Sounds">♪</button>
+     <button type="button" class="tk snd" id="snd" aria-label="Sound when someone posts">♪</button>
     </div>
-    <div class="aol-in"><input type="text" id="rt" maxlength="500" placeholder="Say something to the room" aria-label="Chat message"><button class="aol-send" type="submit">Send</button></div>
+    <div class="room-in"><input type="text" id="rt" maxlength="500" placeholder="Say something to the room" aria-label="Chat message"><button class="btn" type="submit">Send</button></div>
    </form>
   </div>`;
   const tools = () => {
@@ -347,12 +345,12 @@ function viewChat() {
   $("#snd").onclick = () => { chatSound = !chatSound; tools(); ding(true); };
   tools();
 
-  let R = [], firstLoad = true, was = 0, alive = true;
+  let R = [], firstLoad = true;
   subs.push(onSnapshot(query(collection(db, "room"), orderBy("at", "desc"), limit(150)), s => {
-    const fresh = !firstLoad && s.docChanges().some(c => c.type === "added" && c.doc.data().by !== me);
-    R = snapList(s).reverse(); renderRoom(R);
-    if (firstLoad && !s.metadata.fromCache) { firstLoad = false; announce(R); }
-    if (fresh) ding(R.length && R[R.length - 1].type === "enter");
+    const fresh = !firstLoad && s.docChanges().some(c => c.type === "added" && c.doc.data().by !== me && c.doc.data().type === "msg");
+    R = snapList(s).reverse().filter(m => m.type === "msg"); renderRoom(R); firstLoad = false;
+
+    if (fresh) ding(false);
   }, fail));
   cur.C = () => renderRoom(R);
   cur.P = renderPeople;
@@ -360,24 +358,13 @@ function viewChat() {
 
   // presence: say hello, keep a heartbeat, say goodbye
   const pref = doc(db, "presence", me);
-  const ready = (async () => {
-    try { const prev = await getDoc(pref); was = prev.exists() ? prev.data().at || 0 : 0; await setDoc(pref, { at: Date.now() }); }
-    catch (e) { fail(e); }
-  })();
-  // post "has entered" unless we're already in (e.g. bounced away and back within a couple of minutes)
-  async function announce(list) {
-    await ready; if (!alive) return;
-    const last = [...list].reverse().find(m => m.by === me && m.type !== "msg");
-    if (!last || last.type === "leave" || Date.now() - was > HERE_MS)
-      addDoc(collection(db, "room"), { by: me, type: "enter", at: Date.now() }).catch(() => {});
-  }
+  setDoc(pref, { at: Date.now() }).catch(fail);
   const beat = setInterval(() => { setDoc(pref, { at: Date.now() }).catch(() => {}); }, 45000);
   const tick = setInterval(renderPeople, 20000);
   const bye = () => { deleteDoc(pref).catch(() => {}); };
   window.addEventListener("pagehide", bye);
   cur.cleanup = () => {
-    alive = false; clearInterval(beat); clearInterval(tick); window.removeEventListener("pagehide", bye);
-    deleteDoc(pref).then(() => addDoc(collection(db, "room"), { by: me, type: "leave", at: Date.now() })).catch(() => {});
+    clearInterval(beat); clearInterval(tick); window.removeEventListener("pagehide", bye); bye();
   };
 
   $("#rf").onsubmit = async e => {
@@ -391,14 +378,14 @@ function viewChat() {
 function renderRoom(R) {
   const el = $("#rl"); if (!el) return;
   const atEnd = el.scrollHeight - el.scrollTop - el.clientHeight < 60 || !el.dataset.r;
+  let last = null;
   el.innerHTML = R.length ? R.map(m => {
     const t = esc(new Date(m.at || 0).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
-    if (m.type === "enter" || m.type === "leave")
-      return `<p class="sys" title="${t}"><b class="sn host">OnlineHost:</b> <a href="#p-${esc(m.by)}">${esc(sn(m.by))}</a> has ${m.type === "enter" ? "entered" : "left"} the room.</p>`;
-    const col = INK.includes(m.c) ? m.c : "#000000";
-    const st = `color:${col};${m.b ? "font-weight:700;" : ""}${m.i ? "font-style:italic;" : ""}${m.u ? "text-decoration:underline;" : ""}`;
-    return `<p title="${t}"><a class="sn${m.by === me ? " me" : ""}" href="#p-${esc(m.by)}">${esc(sn(m.by))}:</a> <span class="tx" style="${st}">${esc(m.text)}</span></p>`;
-  }).join("") : '<p class="sys"><b class="sn host">OnlineHost:</b> Welcome to The Reading Room. It’s quiet in here — say hi.</p>';
+    const col = INK.includes(m.c) && m.c !== "#000000" ? `color:${m.c};` : "";
+    const st = `${col}${m.b ? "font-weight:700;" : ""}${m.i ? "font-style:italic;" : ""}${m.u ? "text-decoration:underline;" : ""}`;
+    const head = m.by !== last; last = m.by;
+    return `<p class="rm${head ? " head" : ""}">${head ? `<a class="sn${m.by === me ? " me" : ""}" href="#p-${esc(m.by)}">${esc(sn(m.by))}</a>` : '<span class="sn" aria-hidden="true"></span>'}<span class="tx" style="${st}">${esc(m.text)}</span><time>${t}</time></p>`;
+  }).join("") : '<p class="empty">It’s quiet in here. Say hi.</p>';
   if (atEnd) el.scrollTop = el.scrollHeight; el.dataset.r = 1;
 }
 function renderPeople() {
@@ -406,7 +393,8 @@ function renderPeople() {
   const ul = $("#pl"); if (!ul) return;
   const list = hereNow().map(p => p.id).sort((a, b) => sn(a).localeCompare(sn(b)));
   $("#pc").textContent = list.length;
-  ul.innerHTML = list.map(id => `<li><a href="#p-${esc(id)}">${esc(sn(id))}</a>${id === me ? " <small>(you)</small>" : ""}</li>`).join("");
+  ul.innerHTML = list.map(id => { const m = members.find(x => x.id === id) || { id };
+    return `<li><a href="#p-${esc(id)}">${avatar(m, true)}<span>${esc(sn(id))}${id === me ? " <small>(you)</small>" : ""}</span></a></li>`; }).join("");
 }
 
 /* ---------- messages ---------- */
